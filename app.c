@@ -39,6 +39,7 @@
 #include "sl_bluetooth.h"
 #include "app_timer.h"
 #include "advertise.h"
+#include "door_sensor.h"
 #include "sl_power_supply.h"
 #include "board.h"
 #include "app.h"
@@ -105,6 +106,10 @@
 
 // -----------------------------------------------------------------------------
 // Configuration
+
+// Door sensor build: never enter EM4 shutdown — the door sensor must keep
+// broadcasting indefinitely on battery. Set to 0 to restore demo behavior.
+#define DOOR_SENSOR_BUILD               1
 
 #define SHUTDOWN_TIMEOUT_MS             60000
 // -----------------------------------------------------------------------------
@@ -175,6 +180,9 @@ void sl_bt_on_event(sl_bt_msg_t *evt)
                    address.addr[0]);
       unique_id = 0xFFFFFF & *((uint32_t*) address.addr);
       advertise_init(unique_id);
+#if DOOR_SENSOR_BUILD
+      door_sensor_init();
+#endif
       break;
 
     // -------------------------------
@@ -234,6 +242,11 @@ static void shutdown(app_timer_t *timer, void *data)
 static void shutdown_start_timer(void)
 {
   sl_status_t sc;
+#if DOOR_SENSOR_BUILD
+  // EM4 only wakes on a button press — it would silently kill door sensing
+  // 60 s after boot on battery. Stay in EM2 between events instead.
+  return;
+#endif
   if (sl_power_supply_is_low_power()) {
     sc = app_timer_start(&shutdown_timer, SHUTDOWN_TIMEOUT_MS, shutdown, NULL, false);
     app_assert_status(sc);
@@ -253,12 +266,9 @@ static void shutdown_stop_timer(void)
 static void sensor_init(void)
 {
   sl_status_t sc;
-#ifdef SL_CATALOG_SENSOR_HALL_PRESENT
-  sc = sl_sensor_hall_init();
-  if (sc != SL_STATUS_OK) {
-    app_log_warning("Hall sensor initialization failed." APP_LOG_NL);
-  }
-#endif // SL_CATALOG_SENSOR_HALL_PRESENT
+  // Hall sensor deliberately not initialized here: door_sensor.c owns the
+  // Si7210 for its whole lifetime (the GATT hall service reads it through
+  // the same driver while a connection is open).
 #ifdef SL_CATALOG_SENSOR_LIGHT_PRESENT
   sc = sl_sensor_light_init();
   if (sc != SL_STATUS_OK) {
@@ -304,9 +314,8 @@ static void sensor_init(void)
 
 static void sensor_deinit(void)
 {
-#ifdef SL_CATALOG_SENSOR_HALL_PRESENT
-  sl_sensor_hall_deinit();
-#endif // SL_CATALOG_SENSOR_HALL_PRESENT
+  // Hall sensor deliberately not deinitialized: it must stay powered for the
+  // door sensor after a debug connection closes.
 #ifdef SL_CATALOG_SENSOR_LIGHT_PRESENT
   sl_sensor_light_deinit();
 #endif // SL_CATALOG_SENSOR_LIGHT_PRESENT

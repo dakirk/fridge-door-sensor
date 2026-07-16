@@ -31,21 +31,10 @@
 #include <stdio.h>
 #include "sl_bluetooth.h"
 #include "gatt_db.h"
-#include "app_timer.h"
 #include "app_assert.h"
+#include "sl_power_supply.h"
 #include "board.h"
 #include "advertise.h"
-
-typedef enum {
-  ADV_TYPE_IBEACON,
-  ADV_TYPE_SCAN_RESPONSE
-} adv_type_t;
-
-// -----------------------------------------------------------------------------
-// Configuration
-
-#define ADV_ALTERNATE_TIME_MS 1000
-#define ADV_TYPE_DEFAULT      ADV_TYPE_SCAN_RESPONSE
 
 // -----------------------------------------------------------------------------
 // Private macros
@@ -78,30 +67,18 @@ typedef enum {
 #define ADVERTISE_DEVICE_NAME_FORMAT_STRING         "#%05d"
 
 // -------------------------------
-// iBeacon
+// Door sensor frame (primary advertising data)
 
-#define ADVERTISE_IBEACON_PREAMBLE           0x004C /* Company ID reserved */
-#define ADVERTISE_IBEACON_TYPE               0x1502 /* Beacon Type */
-#define ADVERTISE_IBEACON_MAJOR              0x0000 /* Beacon major number */
-#define ADVERTISE_IBEACON_MINOR              0x0000 /* Beacon minor number */
-
-/** The Beacon's measured RSSI at 1 meter distance in dBm. */
-#define ADVERTISE_IBEACON_RSSI               0xC3
-
-/** Length of Manufacturer specific data field. */
-#define ADVERTISE_IBEACON_MAN_SPEC_DATA_LEN  26
-
-/** Universally Unique ID used in the Beacon.
- *  128-bit long ID. */
-#define ADVERTISE_IBEACON_UUID                      \
-  { 0xCE, 0xF7, 0x97, 0xDA, 0x2E, 0x91, 0x4E, 0xA4, \
-    0xA4, 0x24, 0xF4, 0x50, 0x82, 0xAC, 0x06, 0x82 }
+#define ADVERTISE_DOORSENSOR_COMPANY_ID          0xFFFF /* SIG test/internal use */
+#define ADVERTISE_DOORSENSOR_MSG_TYPE            0xD5   /* door-sensor telemetry */
+#define ADVERTISE_DOORSENSOR_SCHEMA_VERSION      0x01
+#define ADVERTISE_DOORSENSOR_MAN_SPEC_DATA_LEN   11
 
 /** Helper macro */
 #define UINT16_TO_BYTES(x) { (uint8_t)(x), (uint8_t)((x) >> 8) }
 
 // -------------------------------
-// Structure that holds iBeacon data
+// Structure that holds the door sensor advertising data
 
 typedef struct {
   uint8_t flags_length;          /**< Length of the Flags field. */
@@ -110,36 +87,35 @@ typedef struct {
   uint8_t mandatory_data_length; /**< Length of the Manufacturer Data field. */
   uint8_t mandatory_data_type;   /**< Type of the Manufacturer Data field. */
   uint8_t company_id[2];         /**< Company ID field. */
-  uint8_t beacon_type[2];        /**< Beacon Type field. */
-  uint8_t uuid[16];              /**< 128-bit Universally Unique Identifier. */
-  uint8_t major[2];              /**< Beacon major number. */
-  uint8_t minor[2];              /**< Beacon minor number. */
-  uint8_t rssi;                  /**< The Beacon's measured RSSI at 1 meter distance in dBm. */
-} advertise_ibeacon_t;
+  uint8_t msg_type;              /**< Message type (device kind). */
+  uint8_t schema_version;        /**< Payload schema version. */
+  uint8_t door_state;            /**< 0=closed, 1=open, 2=tamper, 0xFF=fault. */
+  uint8_t battery_percent;       /**< 0-100, 0xFF=unknown. */
+  uint8_t sequence[2];           /**< uint16 LE, +1 per payload update. */
+  uint8_t field_strength[2];     /**< int16 LE, 0.1 mT units. */
+} advertise_doorsensor_t;
 
-#define ADVERTISE_IBEACON_DATA_DEFAULT                                    \
-  {                                                                       \
-    .flags_length          = ADVERTISE_FLAGS_LENGTH,                      \
-    .flags_type            = ADVERTISE_FLAGS_TYPE,                        \
-    .flags                 = ADVERTISE_FLAGS_LE_GENERAL_DISCOVERABLE      \
-                             | ADVERTISE_FLAGS_BR_EDR_NOT_SUPPORTED,      \
-    .mandatory_data_length = ADVERTISE_IBEACON_MAN_SPEC_DATA_LEN,         \
-    .mandatory_data_type   = ADVERTISE_MANDATORY_DATA_TYPE_MANUFACTURER,  \
-    .company_id            = UINT16_TO_BYTES(ADVERTISE_IBEACON_PREAMBLE), \
-    .beacon_type           = UINT16_TO_BYTES(ADVERTISE_IBEACON_TYPE),     \
-    .uuid                  = ADVERTISE_IBEACON_UUID,                      \
-    .major                 = UINT16_TO_BYTES(ADVERTISE_IBEACON_MAJOR),    \
-    .minor                 = UINT16_TO_BYTES(ADVERTISE_IBEACON_MINOR),    \
-    .rssi                  = ADVERTISE_IBEACON_RSSI                       \
+#define ADVERTISE_DOORSENSOR_DATA_DEFAULT                                        \
+  {                                                                              \
+    .flags_length          = ADVERTISE_FLAGS_LENGTH,                             \
+    .flags_type            = ADVERTISE_FLAGS_TYPE,                               \
+    .flags                 = ADVERTISE_FLAGS_LE_GENERAL_DISCOVERABLE             \
+                             | ADVERTISE_FLAGS_BR_EDR_NOT_SUPPORTED,             \
+    .mandatory_data_length = ADVERTISE_DOORSENSOR_MAN_SPEC_DATA_LEN,             \
+    .mandatory_data_type   = ADVERTISE_MANDATORY_DATA_TYPE_MANUFACTURER,         \
+    .company_id            = UINT16_TO_BYTES(ADVERTISE_DOORSENSOR_COMPANY_ID),   \
+    .msg_type              = ADVERTISE_DOORSENSOR_MSG_TYPE,                      \
+    .schema_version        = ADVERTISE_DOORSENSOR_SCHEMA_VERSION,                \
+    .door_state            = 0xFF,                                               \
+    .battery_percent       = 0xFF,                                               \
+    .sequence              = UINT16_TO_BYTES(0),                                 \
+    .field_strength        = UINT16_TO_BYTES(0)                                  \
   }
 
 // -------------------------------
-// Structure that holds Scan Response data
+// Structure that holds Scan Response data (real scan-response slot: no flags)
 
 typedef struct {
-  uint8_t flags_length;          /**< Length of the Flags field. */
-  uint8_t flags_type;            /**< Type of the Flags field. */
-  uint8_t flags;                 /**< Flags field. */
   uint8_t mandatory_data_length; /**< Length of the mandata field. */
   uint8_t mandatory_data_type;   /**< Type of the mandata field. */
   uint8_t company_id[2];         /**< Company ID. */
@@ -151,10 +127,6 @@ typedef struct {
 
 #define ADVERTISE_SCAN_RESPONSE_DEFAULT                                  \
   {                                                                      \
-    .flags_length          = ADVERTISE_FLAGS_LENGTH,                     \
-    .flags_type            = ADVERTISE_FLAGS_TYPE,                       \
-    .flags                 = ADVERTISE_FLAGS_LE_GENERAL_DISCOVERABLE     \
-                             | ADVERTISE_FLAGS_BR_EDR_NOT_SUPPORTED,     \
     .mandatory_data_length = ADVERTISE_MANDATORY_DATA_LENGTH,            \
     .mandatory_data_type   = ADVERTISE_MANDATORY_DATA_TYPE_MANUFACTURER, \
     .company_id            = UINT16_TO_BYTES(ADVERTISE_COMPANY_ID),      \
@@ -169,51 +141,43 @@ typedef struct {
 // Private variables
 
 // Advertising data structures
-static advertise_ibeacon_t  adv_ibeacon = ADVERTISE_IBEACON_DATA_DEFAULT;
+static advertise_doorsensor_t adv_doorsensor = ADVERTISE_DOORSENSOR_DATA_DEFAULT;
 static advertise_scan_response_t adv_scan_response = ADVERTISE_SCAN_RESPONSE_DEFAULT;
-
-// Advertising timer
-static app_timer_t adv_timer;
 
 // Advertising set handle allocated by Bluetooth stack
 static uint8_t adv_set_handle = 0xff;
 
+// Current advertising interval; advertise_init() programs this value
+static uint32_t adv_interval_ms = 100;
+
+// Whether advertising is currently started
+static bool adv_active = false;
+
 // -----------------------------------------------------------------------------
 // Private function declarations
 
-static void adv_set_data(adv_type_t type);
-static void adv_timer_cb(app_timer_t *timer, void *data);
+static void adv_set_data(void);
 
 // -----------------------------------------------------------------------------
 // Private function definitions
 
-static void adv_set_data(adv_type_t type)
+// Push the door sensor frame to the primary slot and the device name frame
+// to the scan-response slot.
+static void adv_set_data(void)
 {
   sl_status_t sc;
-  uint8_t *data = (type == ADV_TYPE_IBEACON)
-                  ? (uint8_t*)(&adv_ibeacon)
-                  : (uint8_t*)(&adv_scan_response);
-  size_t length = (type == ADV_TYPE_IBEACON)
-                  ? sizeof(adv_ibeacon)
-                  : sizeof(adv_scan_response);
 
-  sc = sl_bt_legacy_advertiser_set_data(adv_set_handle, 0, length, data);
+  sc = sl_bt_legacy_advertiser_set_data(adv_set_handle,
+                                        sl_bt_advertiser_advertising_data_packet,
+                                        sizeof(adv_doorsensor),
+                                        (uint8_t*)(&adv_doorsensor));
   app_assert_status(sc);
-}
 
-static void adv_timer_cb(app_timer_t *timer, void *data)
-{
-  (void)timer;
-  (void)data;
-  // Initial advertising type
-  static adv_type_t advType = ADV_TYPE_DEFAULT;
-  // Swap advertising message
-  advType = (advType == ADV_TYPE_IBEACON)
-            ? ADV_TYPE_SCAN_RESPONSE
-            : ADV_TYPE_IBEACON;
-  adv_set_data(advType);
-  // Toggle advertising LED state
-  adv_led_toggle();
+  sc = sl_bt_legacy_advertiser_set_data(adv_set_handle,
+                                        sl_bt_advertiser_scan_response_packet,
+                                        sizeof(adv_scan_response),
+                                        (uint8_t*)(&adv_scan_response));
+  app_assert_status(sc);
 }
 
 // -----------------------------------------------------------------------------
@@ -233,11 +197,6 @@ void advertise_init(uint32_t unique_id)
                                               &local_name_length,
                                               local_name);
   app_log_status_error(sc);
-
-  // Update iBeacon data
-  adv_ibeacon.minor[1] = (uint8_t)unique_id;
-  adv_ibeacon.minor[0] = (uint8_t)(unique_id >> 8);
-  adv_ibeacon.major[1] = (uint8_t)(unique_id >> 16);
 
   // Search for device name suffix
   char *suffix;
@@ -260,11 +219,11 @@ void advertise_init(uint32_t unique_id)
   sc = sl_bt_advertiser_create_set(&adv_set_handle);
   app_assert_status(sc);
 
-  // Set advertising interval to 100ms
+  // Set the initial advertising interval
   sc = sl_bt_advertiser_set_timing(
-    adv_set_handle, // advertising set handle
-    160, // min. adv. interval (milliseconds * 1.6)
-    160, // max. adv. interval (milliseconds * 1.6)
+    adv_set_handle,          // advertising set handle
+    adv_interval_ms * 8 / 5, // min. adv. interval (milliseconds * 1.6)
+    adv_interval_ms * 8 / 5, // max. adv. interval (milliseconds * 1.6)
     0,   // adv. duration
     0);  // max. num. adv. events
   app_assert_status(sc);
@@ -277,36 +236,87 @@ void advertise_start(void)
 {
   sl_status_t sc;
 
-  // Set initial advertising data type
-  adv_set_data(ADV_TYPE_DEFAULT);
+  // Set advertising and scan-response data
+  adv_set_data();
 
-  // Turn on advertising LED
-  adv_led_turn_on();
+  // Turn on advertising LED (debug aid; only when not running from battery)
+  if (!sl_power_supply_is_low_power()) {
+    adv_led_turn_on();
+  }
 
   // Start advertising and enable connections
   sc = sl_bt_legacy_advertiser_start(adv_set_handle,
                                      sl_bt_legacy_advertiser_connectable);
   app_assert_status(sc);
-
-  // Start timer to alternate advertising data
-  sc = app_timer_start(&adv_timer,
-                       ADV_ALTERNATE_TIME_MS,
-                       adv_timer_cb,
-                       NULL,
-                       true);
-  app_assert_status(sc);
+  adv_active = true;
 }
 
 void advertise_stop(void)
 {
   sl_status_t sc;
-  // Stop advertising timer
-  sc = app_timer_stop(&adv_timer);
-  app_assert_status(sc);
   // Stop advertising
   sc = sl_bt_advertiser_stop(adv_set_handle);
   app_assert_status(sc);
+  adv_active = false;
 
   // Turn off advertising LED
   adv_led_turn_off();
+}
+
+void advertise_set_doorsensor_data(uint8_t door_state,
+                                   uint8_t battery_percent,
+                                   uint16_t sequence,
+                                   int16_t field_strength)
+{
+  sl_status_t sc;
+
+  adv_doorsensor.door_state = door_state;
+  adv_doorsensor.battery_percent = battery_percent;
+  adv_doorsensor.sequence[0] = (uint8_t)sequence;
+  adv_doorsensor.sequence[1] = (uint8_t)(sequence >> 8);
+  adv_doorsensor.field_strength[0] = (uint8_t)field_strength;
+  adv_doorsensor.field_strength[1] = (uint8_t)((uint16_t)field_strength >> 8);
+
+  // Buffer swap only, no radio cost; takes effect at the next advertising
+  // event. Before the set exists, the data is picked up by advertise_start().
+  if (adv_set_handle != 0xff) {
+    sc = sl_bt_legacy_advertiser_set_data(adv_set_handle,
+                                          sl_bt_advertiser_advertising_data_packet,
+                                          sizeof(adv_doorsensor),
+                                          (uint8_t*)(&adv_doorsensor));
+    app_assert_status(sc);
+  }
+}
+
+void advertise_set_interval_ms(uint32_t interval_ms)
+{
+  sl_status_t sc;
+
+  if (interval_ms == adv_interval_ms) {
+    return;
+  }
+  adv_interval_ms = interval_ms;
+
+  if (adv_set_handle == 0xff) {
+    return; // advertise_init() will program the interval
+  }
+
+  // Timing only takes effect on (re)start, so bounce the advertiser if it is
+  // running. If a connection is open (advertising already stopped), the new
+  // timing applies at the advertise_start() on connection close.
+  if (adv_active) {
+    sc = sl_bt_advertiser_stop(adv_set_handle);
+    app_assert_status(sc);
+  }
+  sc = sl_bt_advertiser_set_timing(adv_set_handle,
+                                   interval_ms * 8 / 5,
+                                   interval_ms * 8 / 5,
+                                   0,
+                                   0);
+  app_assert_status(sc);
+  if (adv_active) {
+    sc = sl_bt_legacy_advertiser_start(adv_set_handle,
+                                       sl_bt_legacy_advertiser_connectable);
+    app_assert_status(sc);
+  }
 }

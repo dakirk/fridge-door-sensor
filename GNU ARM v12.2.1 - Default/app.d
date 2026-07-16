@@ -99,7 +99,7 @@ app.o: ../app.c \
  c:\users\david\simplicitystudio\sdks\gecko_sdk\protocol\bluetooth\inc\sl_bgapi.h \
  c:\users\david\simplicitystudio\sdks\gecko_sdk\protocol\bluetooth\inc\sl_bt_api_compatibility.h \
  c:\users\david\simplicitystudio\sdks\gecko_sdk\app\common\util\app_timer\app_timer.h \
- ../advertise.h \
+ ../advertise.h ../door_sensor.h \
  c:\users\david\simplicitystudio\sdks\gecko_sdk\app\bluetooth\common\power_supply\sl_power_supply.h \
  C:\Users\David\Sideprojects\thunderboard-experiment\bt_soc_thunderboard_brd4166a\brd4166a/board.h \
  C:\Users\David\Sideprojects\thunderboard-experiment\bt_soc_thunderboard_brd4166a\autogen/sl_simple_led_instances.h \
@@ -224,6 +224,7 @@ c:\users\david\simplicitystudio\sdks\gecko_sdk\protocol\bluetooth\inc\sl_bgapi.h
 c:\users\david\simplicitystudio\sdks\gecko_sdk\protocol\bluetooth\inc\sl_bt_api_compatibility.h:
 c:\users\david\simplicitystudio\sdks\gecko_sdk\app\common\util\app_timer\app_timer.h:
 ../advertise.h:
+../door_sensor.h:
 c:\users\david\simplicitystudio\sdks\gecko_sdk\app\bluetooth\common\power_supply\sl_power_supply.h:
 C:\Users\David\Sideprojects\thunderboard-experiment\bt_soc_thunderboard_brd4166a\brd4166a/board.h:
 C:\Users\David\Sideprojects\thunderboard-experiment\bt_soc_thunderboard_brd4166a\autogen/sl_simple_led_instances.h:

@@ -19,6 +19,7 @@ readme:
 source:
 - {path: advertise.c}
 - {path: app.c}
+- {path: door_sensor.c}
 - {path: main.c}
 - {path: brd4166a/rgbled.c}
 tag: [prebuilt_demo, 'hardware:board_only']

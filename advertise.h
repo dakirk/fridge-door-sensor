@@ -37,4 +37,24 @@ void advertise_init(uint32_t unique_id);
 void advertise_start(void);
 void advertise_stop(void);
 
+/***************************************************************************//**
+ * Update the door sensor advertisement payload (primary advertising data).
+ * Buffer update only — no radio activity of its own.
+ *
+ * @param door_state 0=closed, 1=open, 2=tamper, 0xFF=sensor fault
+ * @param battery_percent 0-100, 0xFF=unknown
+ * @param sequence Incremented by the caller on every payload update
+ * @param field_strength Magnetic field in 0.1 mT units (placement tuning aid)
+ ******************************************************************************/
+void advertise_set_doorsensor_data(uint8_t door_state,
+                                   uint8_t battery_percent,
+                                   uint16_t sequence,
+                                   int16_t field_strength);
+
+/***************************************************************************//**
+ * Change the advertising interval. No-op if the interval is unchanged;
+ * otherwise restarts the advertiser with the new timing (if it is running).
+ ******************************************************************************/
+void advertise_set_interval_ms(uint32_t interval_ms);
+
 #endif // ADVERTISE_H
