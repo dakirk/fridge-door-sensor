@@ -37,8 +37,11 @@
 // change, so the Pi can tell a stale-but-alive sensor from a dead one.
 #define DOOR_SENSOR_HEARTBEAT_TICKS     30   // ~60 s
 
-// Keep advertising fast for N ticks after a state change, so the Pi promptly
-// sees CLOSED again and can clear an alert.
+// Keep advertising fast for N ticks after a transition into or out of OPEN,
+// so the Pi promptly sees CLOSED again and can clear an alert. FAULT/TAMPER
+// deliberately do NOT trigger fast advertising: on a sagging battery those
+// are usually corrupted Si7210 reads, and switching to fast mode would add
+// radio load — more voltage sag, more corruption (a feedback loop).
 #define DOOR_SENSOR_SETTLE_TICKS        15   // ~30 s
 
 // Advertising intervals (see PLAN.md §1.2)
@@ -163,8 +166,12 @@ static void door_timer_cb(app_timer_t *timer, void *data)
                    field_strength,
                    (unsigned int)(uint16_t)(sequence + 1));
     }
+    bool involves_open = (new_state == DOOR_STATE_OPEN)
+                         || (door_state == DOOR_STATE_OPEN);
     door_state = new_state;
-    settle_countdown = DOOR_SENSOR_SETTLE_TICKS;
+    if (involves_open) {
+      settle_countdown = DOOR_SENSOR_SETTLE_TICKS;
+    }
   } else if (settle_countdown > 0) {
     settle_countdown--;
   }
@@ -181,11 +188,12 @@ static void door_timer_cb(app_timer_t *timer, void *data)
     heartbeat_countdown = DOOR_SENSOR_HEARTBEAT_TICKS;
   }
 
-  // Adaptive advertising interval (no-op when unchanged)
+  // Adaptive advertising interval (no-op when unchanged). Only OPEN warrants
+  // fast advertising; CLOSED, FAULT and TAMPER ride the slow heartbeat.
   uint32_t interval_ms;
   if (!sl_power_supply_is_low_power()) {
     interval_ms = DOOR_SENSOR_ADV_USB_MS;
-  } else if (door_state != DOOR_STATE_CLOSED || settle_countdown > 0) {
+  } else if (door_state == DOOR_STATE_OPEN || settle_countdown > 0) {
     interval_ms = DOOR_SENSOR_ADV_FAST_MS;
   } else {
     interval_ms = DOOR_SENSOR_ADV_SLOW_MS;
