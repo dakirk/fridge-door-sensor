@@ -49,6 +49,9 @@
 // Battery EMA smoothing weight: smoothed += (raw - smoothed) / N
 #define DOOR_SENSOR_BATTERY_EMA_WEIGHT  8.0f
 
+// RGB LED brightness for the USB-only door state display: 10% of full scale
+#define DOOR_SENSOR_RGB_BRIGHTNESS      26
+
 // Advertised door states (payload byte; see PLAN.md §1.1)
 #define DOOR_STATE_CLOSED               0x00
 #define DOOR_STATE_OPEN                 0x01
@@ -124,10 +127,10 @@ static void door_rgb_update(void)
     return; // rgb_led_set() would power up the LED rail; keep it off
   }
   if (door_state == DOOR_STATE_CLOSED) {
-    rgb_led_set(BOARD_RGBLED_MASK, 0x00, 0xFF, 0x00); // green
+    rgb_led_set(BOARD_RGBLED_MASK, 0, DOOR_SENSOR_RGB_BRIGHTNESS, 0); // green
   } else {
-    rgb_led_set(BOARD_RGBLED_MASK, 0xFF, 0x00, 0x00); // red: anything not
-                                                      // closed should look wrong
+    rgb_led_set(BOARD_RGBLED_MASK, DOOR_SENSOR_RGB_BRIGHTNESS, 0, 0); // red: anything
+                                                // not closed should look wrong
   }
 }
 

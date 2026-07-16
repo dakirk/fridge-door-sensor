@@ -1,0 +1,12 @@
+# Simplicity Studio build output (fully regenerated on build)
+GNU ARM v12.2.1 - Default/
+
+# Any other build configuration directories / stray artifacts
+*.o
+*.d
+*.axf
+*.bin
+*.hex
+*.map
+*.out
+*.s37
